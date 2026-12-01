@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>An Garda Síochána — Police Certificate Application</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="topbar">
+    <img src="garda-logo.png" alt="Logo">
+    <div class="titles">
+      <h1>An Garda Síochána</h1>
+      <p>Police Certificate Application</p>
+    </div>
+    <nav>
+      <a href="apply.html" class="active">Apply</a>
+      <a href="portal.html">Garda Portal</a>
+    </nav>
+  </div>
+
+  <div class="wrap">
+    <div class="card" id="form-card">
+      <h2>Apply for a Police Certificate</h2>
+      <p class="muted">
+        Submit your details below. A Garda will check our records and your
+        certificate (or a notice of refusal) will be sent to you via Discord DM.
+      </p>
+
+      <form id="apply-form">
+        <label>Roblox Username <span class="hint">(exactly as it appears in-game)</span></label>
+        <input type="text" id="robloxUsername" required maxlength="50">
+
+        <label>Roblox ID / Citizen Number</label>
+        <input type="text" id="robloxId" required maxlength="30">
+
+        <label>Purpose of this certificate</label>
+        <select id="purpose" required>
+          <option value="" disabled selected>Select a purpose…</option>
+          <option value="EMPLOYMENT">Employment</option>
+          <option value="IMMIGRATION">Immigration</option>
+          <option value="LEGAL">Legal</option>
+          <option value="PERSONAL">Personal</option>
+          <option value="OTHER">Other (specify)</option>
+        </select>
+
+        <div id="other-wrap" style="display:none;">
+          <label>Please specify</label>
+          <input type="text" id="otherSpecify" maxlength="80">
+        </div>
+
+        <div class="btn-row">
+          <button type="submit" class="btn btn-primary">Submit Application</button>
+        </div>
+      </form>
+
+      <div id="submit-result"></div>
+    </div>
+
+    <div class="card">
+      <h2>Check an Existing Application</h2>
+      <p class="muted">Enter your reference number (e.g. 2026-001) to check its status.</p>
+      <label>Reference number</label>
+      <input type="text" id="lookup-ref" placeholder="2026-001">
+      <div class="btn-row">
+        <button class="btn btn-ghost" id="lookup-btn">Check Status</button>
+      </div>
+      <div id="lookup-result"></div>
+    </div>
+  </div>
+
+  <div id="cert-container" style="display:none;"></div>
+
+  <script src="app.js"></script>
+  <script src="certificate.js"></script>
+  <script>
+    const purposeSelect = document.getElementById("purpose");
+    const otherWrap = document.getElementById("other-wrap");
+    purposeSelect.addEventListener("change", () => {
+      otherWrap.style.display = purposeSelect.value === "OTHER" ? "block" : "none";
+    });
+
+    document.getElementById("apply-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const robloxUsername = document.getElementById("robloxUsername").value;
+      const robloxId = document.getElementById("robloxId").value;
+      const purpose = purposeSelect.value;
+      const otherSpecify = document.getElementById("otherSpecify").value;
+
+      if (purpose === "OTHER" && !otherSpecify.trim()) {
+        alert("Please specify the purpose.");
+        return;
+      }
+
+      const record = await DB.submitApplication({ robloxUsername, robloxId, purpose, otherSpecify });
+      document.getElementById("submit-result").innerHTML = `
+        <div class="alert alert-ok">
+          Application submitted. Your reference number is <b>${escapeHtml(record.reference)}</b> —
+          keep it to check your status below. A Garda will review it shortly.
+        </div>`;
+      e.target.reset();
+      otherWrap.style.display = "none";
+    });
+
+    document.getElementById("lookup-btn").addEventListener("click", async () => {
+      const ref = document.getElementById("lookup-ref").value.trim();
+      const out = document.getElementById("lookup-result");
+      if (!ref) { out.innerHTML = ""; return; }
+      const app = await DB.getByReference(ref);
+      if (!app) {
+        out.innerHTML = `<div class="alert alert-err">No application found for reference "${escapeHtml(ref)}".</div>`;
+        return;
+      }
+      if (app.status === "pending") {
+        out.innerHTML = `<div class="alert alert-ok">Reference ${escapeHtml(app.reference)} is <b>pending review</b>.</div>`;
+      } else if (app.status === "approved") {
+        out.innerHTML = `
+          <div class="alert alert-ok">
+            Reference ${escapeHtml(app.reference)} was <b>approved</b> on ${formatDate(app.decidedAt)}.
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary" id="dl-cert">Download Certificate (PDF)</button>
+          </div>`;
+        document.getElementById("dl-cert").addEventListener("click", () => {
+          const c = document.getElementById("cert-container");
+          renderCertificate(app, c);
+          c.style.display = "block";
+          window.print();
+          c.style.display = "none";
+        });
+      } else {
+        out.innerHTML = `
+          <div class="alert alert-err">
+            Reference ${escapeHtml(app.reference)} was <b>denied</b> on ${formatDate(app.decidedAt)}.
+            ${app.officerNotes ? `<br><span class="muted">Note from Garda: ${escapeHtml(app.officerNotes)}</span>` : ""}
+          </div>`;
+      }
+    });
+  </script>
+</body>
+</html>

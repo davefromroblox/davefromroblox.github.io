@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Garda Portal — An Garda Síochána</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="gate-view" class="gate">
+    <div class="gate-titlebar">Garda Portal</div>
+    <div class="gate-body">
+      <img src="garda-logo.png" alt="Logo">
+      <p style="margin-top:0;">Enter the officer passcode to continue.</p>
+      <div style="clear:both;"></div>
+      <label>Passcode</label>
+      <input type="text" id="passcode" placeholder="Passcode">
+      <div class="btn-row">
+        <button class="btn btn-primary" id="unlock-btn">Enter</button>
+      </div>
+      <div id="gate-error"></div>
+    </div>
+  </div>
+
+  <div id="portal-view" style="display:none;">
+    <div class="topbar">
+      <img src="garda-logo.png" alt="Logo">
+      <div class="titles">
+        <h1>Garda Portal</h1>
+        <p>Record checks &amp; certificate issuance</p>
+      </div>
+      <nav>
+        <a href="apply.html">Applicant Site</a>
+        <a href="#" id="sign-out">Sign out</a>
+      </nav>
+    </div>
+
+    <div class="wrap">
+      <div class="card">
+        <h2>Pending Applications</h2>
+        <p class="muted">
+          Perform the record check in-game first, then record the result below.
+        </p>
+        <div id="pending-list"></div>
+      </div>
+
+      <div class="card" id="detail-card" style="display:none;">
+        <h2>Review Application — <span id="detail-ref"></span></h2>
+        <div id="detail-fields"></div>
+
+        <label>Your Roblox username (will appear as "Signed")</label>
+        <input type="text" id="officerUsername" maxlength="50">
+        <label>Your rank</label>
+        <input type="text" id="officerRank" placeholder="e.g. Garda, Sergeant" maxlength="40">
+        <label>Notes <span class="hint">(shown to the applicant only if denied)</span></label>
+        <textarea id="officerNotes" placeholder="Outcome of the in-game record check…"></textarea>
+
+        <div class="btn-row">
+          <button class="btn btn-approve" id="approve-btn">No Record — Approve</button>
+          <button class="btn btn-deny" id="deny-btn">Has Record — Deny</button>
+          <button class="btn btn-ghost" id="cancel-btn">Cancel</button>
+        </div>
+        <div id="decision-result"></div>
+      </div>
+
+      <div class="card">
+        <h2>All Applications</h2>
+        <div id="all-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="cert-container" style="display:none;"></div>
+
+  <script src="app.js"></script>
+  <script src="certificate.js"></script>
+  <script>
+    const gateView = document.getElementById("gate-view");
+    const portalView = document.getElementById("portal-view");
+
+    function showPortal() {
+      gateView.style.display = "none";
+      portalView.style.display = "block";
+      refreshLists();
+    }
+
+    if (OfficerSession.isSignedIn()) showPortal();
+
+    document.getElementById("unlock-btn").addEventListener("click", () => {
+      const val = document.getElementById("passcode").value;
+      if (val === OFFICER_PASSCODE) {
+        OfficerSession.signIn();
+        showPortal();
+      } else {
+        document.getElementById("gate-error").innerHTML =
+          `<div class="alert alert-err">Incorrect passcode.</div>`;
+      }
+    });
+
+    document.getElementById("sign-out").addEventListener("click", (e) => {
+      e.preventDefault();
+      OfficerSession.signOut();
+      location.reload();
+    });
+
+    let activeRef = null;
+
+    async function refreshLists() {
+      const pending = await DB.listPending();
+      const pendingList = document.getElementById("pending-list");
+      pendingList.innerHTML = pending.length ? "" : `<div class="empty-state">No pending applications.</div>`;
+      pending.forEach(a => {
+        const row = document.createElement("div");
+        row.className = "app-row";
+        row.innerHTML = `
+          <div>
+            <div class="name">${escapeHtml(a.robloxUsername)} <span class="muted">(${escapeHtml(a.robloxId)})</span></div>
+            <div class="meta">${escapeHtml(a.reference)} · ${escapeHtml(purposeLabel(a))} · submitted ${formatDate(a.submittedAt)}</div>
+          </div>
+          <button class="btn btn-primary" data-ref="${escapeHtml(a.reference)}">Review</button>
+        `;
+        row.querySelector("button").addEventListener("click", () => openDetail(a.reference));
+        pendingList.appendChild(row);
+      });
+
+      const all = await DB.listAll();
+      const allList = document.getElementById("all-list");
+      allList.innerHTML = all.length ? "" : `<div class="empty-state">No applications yet.</div>`;
+      all.forEach(a => {
+        const row = document.createElement("div");
+        row.className = "app-row";
+        const badgeClass = a.status === "approved" ? "badge-approved" : a.status === "denied" ? "badge-denied" : "badge-pending";
+        row.innerHTML = `
+          <div>
+            <div class="name">${escapeHtml(a.robloxUsername)} <span class="muted">(${escapeHtml(a.robloxId)})</span></div>
+            <div class="meta">${escapeHtml(a.reference)} · ${escapeHtml(purposeLabel(a))}</div>
+          </div>
+          <div style="text-align:right;">
+            <span class="badge ${badgeClass}">${escapeHtml(a.status)}</span>
+            ${a.status === "approved" ? `<div class="btn-row" style="margin-top:6px;justify-content:flex-end;"><button class="btn btn-ghost" data-pdf="${escapeHtml(a.reference)}">Export PDF</button></div>` : ""}
+          </div>
+        `;
+        const pdfBtn = row.querySelector("[data-pdf]");
+        if (pdfBtn) {
+          pdfBtn.addEventListener("click", async () => {
+            const full = await DB.getByReference(a.reference);
+            const c = document.getElementById("cert-container");
+            renderCertificate(full, c);
+            c.style.display = "block";
+            window.print();
+            c.style.display = "none";
+          });
+        }
+        allList.appendChild(row);
+      });
+    }
+
+    async function openDetail(reference) {
+      activeRef = reference;
+      const a = await DB.getByReference(reference);
+      document.getElementById("detail-card").style.display = "block";
+      document.getElementById("detail-ref").textContent = a.reference;
+      document.getElementById("detail-fields").innerHTML = `
+        <p><b>Roblox Username:</b> ${escapeHtml(a.robloxUsername)}<br>
+        <b>Roblox ID:</b> ${escapeHtml(a.robloxId)}<br>
+        <b>Purpose:</b> ${escapeHtml(purposeLabel(a))}<br>
+        <b>Submitted:</b> ${formatDate(a.submittedAt)}</p>
+      `;
+      document.getElementById("officerUsername").value = "";
+      document.getElementById("officerRank").value = "";
+      document.getElementById("officerNotes").value = "";
+      document.getElementById("decision-result").innerHTML = "";
+      document.getElementById("detail-card").scrollIntoView({ behavior: "smooth" });
+    }
+
+    document.getElementById("cancel-btn").addEventListener("click", () => {
+      document.getElementById("detail-card").style.display = "none";
+      activeRef = null;
+    });
+
+    async function decide(status) {
+      const officerUsername = document.getElementById("officerUsername").value.trim();
+      const officerRank = document.getElementById("officerRank").value.trim();
+      const officerNotes = document.getElementById("officerNotes").value.trim();
+      if (!officerUsername || !officerRank) {
+        alert("Please enter your Roblox username and rank first.");
+        return;
+      }
+      if (status === "denied" && !officerNotes) {
+        alert("Please add a note explaining the refusal (sent to the applicant).");
+        return;
+      }
+      const updated = await DB.decide(activeRef, { status, officerUsername, officerRank, officerNotes });
+      const resultEl = document.getElementById("decision-result");
+
+      if (status === "approved") {
+        resultEl.innerHTML = `
+          <div class="alert alert-ok">
+            Approved. Export the certificate below, then send the PDF to
+            <b>${escapeHtml(updated.robloxUsername)}</b> via Discord DM.
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary" id="export-now">Export Certificate (PDF)</button>
+          </div>`;
+        document.getElementById("export-now").addEventListener("click", () => {
+          const c = document.getElementById("cert-container");
+          renderCertificate(updated, c);
+          c.style.display = "block";
+          window.print();
+          c.style.display = "none";
+        });
+      } else {
+        const dmText = `Hi ${updated.robloxUsername}, your Police Certificate application ` +
+          `(ref. ${updated.reference}) has been denied.${updated.officerNotes ? " Reason: " + updated.officerNotes : ""}`;
+        resultEl.innerHTML = `
+          <div class="alert alert-err">Denied. Copy the message below and send it to the applicant via Discord DM.</div>
+          <textarea readonly style="margin-top:8px;">${escapeHtml(dmText)}</textarea>`;
+      }
+      refreshLists();
+    }
+
+    document.getElementById("approve-btn").addEventListener("click", () => decide("approved"));
+    document.getElementById("deny-btn").addEventListener("click", () => decide("denied"));
+  </script>
+</body>
+</html>
